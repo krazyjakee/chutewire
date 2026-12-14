@@ -5,7 +5,7 @@ use x11rb::{
     protocol::{Event, xproto::*},
 };
 
-pub fn run() -> Result<()> {
+pub fn run(codex: bool) -> Result<()> {
     let (conn, screen) = x11rb::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let id = conn.generate_id()?;
@@ -26,6 +26,18 @@ pub fn run() -> Result<()> {
     )?
     .check()?;
     conn.map_window(id)?.check()?;
+    let repaint = || -> Result<()> {
+        conn.change_window_attributes(
+            id,
+            &ChangeWindowAttributesAux::new().background_pixel(0x128566),
+        )?
+        .check()?;
+        conn.clear_area(false, id, 0, 0, 0, 0)?.check()?;
+        Ok(())
+    };
+    if codex {
+        return crate::codex::demo(id, repaint);
+    }
     let mut target = WindowTarget::open(id)?;
     let mut session = Session::default();
     let mut pair = Pair::new()?;
@@ -50,12 +62,7 @@ pub fn run() -> Result<()> {
         }
     }
     ensure!(hit, "test window missed the click");
-    conn.change_window_attributes(
-        id,
-        &ChangeWindowAttributesAux::new().background_pixel(0x128566),
-    )?
-    .check()?;
-    conn.clear_area(false, id, 0, 0, 0, 0)?.check()?;
+    repaint()?;
     for _ in 0..9 {
         received.extend(pair.send_frame(frames.next()?)?);
     }

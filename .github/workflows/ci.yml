@@ -20,3 +20,8 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Replay and FrameTap video round trip
         run: timeout 8m cargo test --locked -- --include-ignored
+      - name: Check snapshots through the Codex app server
+        run: |
+          npm install --prefix "$RUNNER_TEMP/cli" --no-fund --no-audit @openai/codex@0.177.4
+          export PATH="$RUNNER_TEMP/cli/node_modules/.bin:$PATH"
+          timeout 90s cargo run --locked -- connect --demo

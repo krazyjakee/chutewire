@@ -136,3 +136,70 @@ impl Drop for Frames {
         }
     }
 }
+
+unsafe extern "C" {
+    fn open_preview(id: u32) -> *mut std::ffi::c_void;
+    fn close_preview(handle: *mut std::ffi::c_void);
+    fn window_preview(
+        handle: *mut std::ffi::c_void,
+        width: u16,
+        height: u16,
+        w: u16,
+        h: u16,
+        rgb: *mut u8,
+    ) -> bool;
+}
+
+impl Source {
+    pub fn preview_size(&self) -> (u16, u16) {
+        let max = self.width.max(self.height).max(1280) as u32;
+        let scaled = |v: u16| ((u32::from(v) * 1280 / max).max(1)) as u16;
+        (scaled(self.width), scaled(self.height))
+    }
+}
+
+pub struct Preview(std::ptr::NonNull<std::ffi::c_void>);
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        // SAFETY: the sole owner releases the handle once after the last borrow.
+        unsafe { close_preview(self.0.as_ptr()) }
+    }
+}
+
+impl Preview {
+    pub fn open(source: &Source) -> Result<Self> {
+        // SAFETY: FrameTap takes the window ID by value and returns a newly
+        // allocated backend or null. This handle never leaves the MCP thread.
+        let handle = unsafe { open_preview(source.id) };
+        Ok(Self(
+            std::ptr::NonNull::new(handle).context("FrameTap could not open window")?,
+        ))
+    }
+
+    pub fn png(&mut self, source: &Source) -> Result<Vec<u8>> {
+        let (w, h) = source.preview_size();
+        let mut rgb = vec![0u8; usize::from(w) * usize::from(h) * 3];
+        // SAFETY: the buffer is writable for w*h RGB pixels. FrameTap checks
+        // the source dimensions and only borrows this pointer during the call.
+        ensure!(
+            unsafe {
+                window_preview(
+                    self.0.as_ptr(),
+                    source.width,
+                    source.height,
+                    w,
+                    h,
+                    rgb.as_mut_ptr(),
+                )
+            },
+            "FrameTap could not capture this window. Check visibility and retry."
+        );
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, w.into(), h.into());
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header()?.write_image_data(&rgb)?;
+        Ok(bytes)
+    }
+}

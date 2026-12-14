@@ -50,3 +50,41 @@ extern "C" int stream_window(uint32_t id, uint16_t width, uint16_t height,
     return 3;
   }
 }
+
+// Keep a single FrameTap connection alive for the lifetime of a window grant.
+using Preview = frametap::internal::X11Backend;
+
+extern "C" Preview *open_preview(uint32_t id) noexcept {
+  try {
+    frametap::Window window{};
+    window.id = id;
+    return new Preview(window);
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+extern "C" void close_preview(Preview *preview) noexcept {
+  delete preview;
+}
+
+// Copy a single RGB frame into Rust-owned memory at the requested preview size.
+extern "C" bool window_preview(Preview *preview, uint16_t width, uint16_t height,
+                               uint16_t w, uint16_t h, uint8_t *rgb) noexcept {
+  try {
+    auto img = preview->screenshot({});
+    if (img.width != width || img.height != height ||
+        img.data.size() != size_t(width) * height * 4)
+      return false;
+    for (size_t y = 0; y < h; ++y) {
+      for (size_t x = 0; x < w; ++x) {
+        auto pixel = ((y * height / h) * width + x * width / w) * 4;
+        std::copy_n(img.data.data() + pixel, 3, rgb);
+        rgb += 3;
+      }
+    }
+    return true;
+  } catch (...) {
+    return false;
+  }
+}

@@ -159,29 +159,7 @@ impl Session {
                                     (None, Some(text), Some("text")) => Action::Text { text },
                                     _ => bail!("missing final command"),
                                 };
-                            match &action {
-                                Action::Text { text } => ensure!(
-                                    text.len() <= 2048 && !text.chars().any(char::is_control),
-                                    "invalid text"
-                                ),
-                                Action::Press { key } => ensure!(
-                                    !key.is_empty()
-                                        && key.len() <= 32
-                                        && key
-                                            .bytes()
-                                            .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-                                    "expected one key name"
-                                ),
-                                Action::Sleep { ms } => ensure!(*ms <= 2000, "sleep too long"),
-                                Action::Scroll { dx, dy } => ensure!(
-                                    dx.unsigned_abs().max(dy.unsigned_abs()) <= 12,
-                                    "at most 12 wheel steps"
-                                ),
-                                Action::Move { x, y } => {
-                                    ensure!(*x >= 0 && *y >= 0, "negative position")
-                                }
-                                _ => {}
-                            }
+                            action.validate()?;
                             self.finished.insert(id.clone());
                             batch.push((id, action));
                         }
@@ -205,6 +183,34 @@ impl Session {
             self.stopped || (self.pending.is_empty() && self.partial.is_empty()),
             "unfinished review or partial command"
         );
+        Ok(())
+    }
+}
+
+impl Action {
+    pub fn validate(&self) -> Result<()> {
+        match self {
+            Action::Text { text } => ensure!(
+                text.len() <= 2048 && !text.chars().any(char::is_control),
+                "invalid text"
+            ),
+            Action::Press { key } => ensure!(
+                !key.is_empty()
+                    && key.len() <= 32
+                    && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+                "expected one key name"
+            ),
+            Action::Sleep { ms } => ensure!(*ms <= 2000, "sleep too long"),
+            Action::Scroll { dx, dy } => ensure!(
+                dx.unsigned_abs().max(dy.unsigned_abs()) <= 12,
+                "at most 12 wheel steps"
+            ),
+            Action::Move { x, y } => {
+                ensure!(*x >= 0 && *y >= 0, "negative position")
+            }
+            _ => {}
+        }
+
         Ok(())
     }
 }

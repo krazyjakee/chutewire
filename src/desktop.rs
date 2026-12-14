@@ -1,7 +1,7 @@
 use crate::capture::Source;
 use crate::protocol::{Action, Button};
 use anyhow::{Context, Result, ensure};
-use std::{process::Command, thread, time::Duration};
+use std::{cell::Cell, process::Command, thread, time::Duration};
 use x11rb::{connection::Connection, protocol::xproto::*, rust_connection::RustConnection};
 
 pub struct WindowTarget {
@@ -9,6 +9,7 @@ pub struct WindowTarget {
     id: Window,
     root: Window,
     position: Option<(i16, i16)>,
+    revoked: Cell<bool>,
 }
 
 impl WindowTarget {
@@ -24,17 +25,37 @@ impl WindowTarget {
         let (conn, screen) = x11rb::connect(None)?;
         let root = conn.setup().roots[screen].root;
         ensure!(id != 0 && id != root, "select one application window");
+        // Stop using a grant once the original window is hidden or destroyed.
+        // X11 numeric IDs can be recycled while a session remains open.
+        conn.change_window_attributes(
+            id,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+        )?
+        .check()?;
         let target = Self {
             conn,
             id,
             root,
             position: None,
+            revoked: Cell::new(false),
         };
         target.geometry()?;
         Ok(target)
     }
     fn geometry(&self) -> Result<GetGeometryReply> {
         let g = self.conn.get_geometry(self.id)?.reply()?;
+        while let Some(event) = self.conn.poll_for_event()? {
+            if matches!(
+                event,
+                x11rb::protocol::Event::DestroyNotify(_) | x11rb::protocol::Event::UnmapNotify(_)
+            ) {
+                self.revoked.set(true);
+            }
+        }
+        ensure!(
+            !self.revoked.get(),
+            "window grant ended. Select the window again"
+        );
         ensure!(
             g.root == self.root
                 && self.conn.get_window_attributes(self.id)?.reply()?.map_state

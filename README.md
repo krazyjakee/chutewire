@@ -8,19 +8,21 @@
   <a href="https://github.com/krazyjakee/frametap"><img alt="Capture by FrameTap" src="https://img.shields.io/badge/capture-FrameTap-ff9977?style=flat-square"></a>
 </p>
 
-**ChuteWire is a Rust CLI for experimenting with real-time desktop control on Linux.** Pick one X11 window, stream its pixels, and replay a sequence of actions. The demo checks the result all the way back at the video decoder.
+**Give Codex a view of one Linux window.** ChuteWire is a Rust CLI that connects [FrameTap](https://github.com/krazyjakee/frametap) to Codex over MCP. Pick a window, request a screenshot, and review each proposed click or keystroke before it happens.
+
+[Download the Linux release](https://github.com/krazyjakee/chutewire/releases/latest) · [Codex guide](docs/codex.md) · [Local protocol](docs/protocol.md)
 
 The goal is to let you open a terminal, name a window, and steer a desktop agent by voice or text while it works. You should be able to see what it sees, interrupt any action, and close the session with a keystroke.
 
 > [!IMPORTANT]
-> **Today’s build runs offline.** The local demo uses scripted commands. ChuteWire is an independent project inspired by [OpenAI Skydive](https://openai.com/index/meet-skydive/). Live Skydive access depends on a supported session interface from OpenAI. No ChatGPT installation, API key, account, or model download is needed for the demo.
+> **Live Skydive access is still unavailable.** ChuteWire is an independent project inspired by [OpenAI Skydive](https://openai.com/index/meet-skydive/). Codex receives individual screenshots on request. The continuous WebRTC demo runs locally with scripted actions. Neither demo requires a model or API key.
 
 ## Try it
 
 On Debian or Ubuntu with a recent stable Rust toolchain and Cargo installed, run
 
 ```sh
-sudo apt-get install -y build-essential cmake libx11-dev libxext-dev ffmpeg xvfb xauth xdotool
+sudo apt-get install -y build-essential cmake libx11-dev libxext-dev ffmpeg xvfb xauth xdotool zenity
 git clone https://github.com/krazyjakee/chutewire.git
 cd chutewire
 cargo install --locked --path .
@@ -35,10 +37,30 @@ Text → scripted move and click → X11 event → results → 12 decoded frames
 Local demo passed. No OpenAI session or model was used.
 ```
 
-## Use your own window
+## Connect Codex
+
+With [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) installed, check the connection and verify two real screenshots on a private virtual display.
+
+```sh
+chutewire connect
+chutewire connect --demo
+```
+
+**To share a window with your configured model provider**, start a session and click the window you want to share.
+
+```sh
+chutewire connect --pick
+```
+
+Try asking Codex *“Use ChuteWire’s snapshot tool. What is the selected window showing?”* ChuteWire adds an MCP server for this session only. Your global Codex settings stay unchanged.
+
+For reviewed input, use `chutewire connect --pick --control`. Each action needs a fresh frame and your approval in a local Zenity dialog. Try this on a disposable application first. [Read about window scope and privacy](docs/codex.md).
+
+## Work locally
 
 | Command | What happens |
 | --- | --- |
+| `chutewire live` | Check the installed Codex protocol for Skydive support. Exits with an error while unavailable. |
 | `chutewire doctor` | Check the X11 connection and local tools. |
 | `chutewire replay < sample.jsonl` | Inspect the actions and print JSON results. Works without a display. |
 | `chutewire capture WINDOW` | Write an H.264 stream to stdout at a target of 15 fps. |
@@ -56,6 +78,7 @@ Use **Ctrl+C** to stop. Capture can include sensitive pixels. Only send the stre
 
 | Stage | Implementation |
 | --- | --- |
+| Codex | An [MCP server](src/mcp.rs) serves on-demand PNGs and optional reviewed input. |
 | Capture | [FrameTap](https://github.com/krazyjakee/frametap) delivers RGBA frames through a small [C++ bridge](native/frametap.cpp). |
 | Video | [Rust](src/capture.rs) pipes frames to FFmpeg with low-latency H.264 settings. No GPU required. |
 | Transport | [Two WebRTC peers](src/rtc.rs) exchange video and data in memory using str0m. The demo opens no network listener. |
