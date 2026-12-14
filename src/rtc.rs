@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use str0m::{
     Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig,
-    channel::ChannelId,
+    channel::{ChannelConfig, ChannelId},
     media::{Direction, MediaKind, MediaTime, Mid},
     net::Receive,
 };
@@ -24,22 +24,15 @@ pub struct Pair {
     latest: Option<Vec<u8>>,
     peers: [Rtc; 2],
     video: Mid,
-    channels: [Option<ChannelId>; 2],
+    channels: [ChannelId; 2],
     now: Instant,
     timestamp: u64,
 }
 impl Pair {
     pub fn new() -> Result<Self> {
-        Self::negotiate(
-            RtcConfig::new().clear_codecs().enable_h264(true),
-            "skydive_v1_event",
-        )
-    }
-
-    pub fn negotiate(config: RtcConfig, label: &str) -> Result<Self> {
         str0m::crypto::from_feature_flags().install_process_default();
         let now = Instant::now();
-        let make = || config.clone().build(now);
+        let make = || RtcConfig::new().clear_codecs().enable_h264(true).build(now);
         let mut peers = [make(), make()];
         for (i, peer) in peers.iter_mut().enumerate() {
             peer.add_local_candidate(Candidate::host(
@@ -47,30 +40,41 @@ impl Pair {
                 "udp",
             )?);
         }
-        let mut change = peers[0].sdp_api();
+        // Both local peers agree on stream 0 before opening the channel.
+        // The Mac client supplies an empty label (see docs/skydive.md).
+        let channel = ChannelConfig {
+            negotiated: Some(0),
+            ..Default::default()
+        };
+        let mut change = peers[CLIENT].sdp_api();
         let video = change.add_media(MediaKind::Video, Direction::SendOnly, None, None, None);
-        change.add_channel(label.into());
+        let client_id = change.add_channel_with_config(channel.clone());
         let (offer, pending) = change.apply().context("no offer")?;
-        let answer = peers[1].sdp_api().accept_offer(offer)?;
-        peers[0].sdp_api().accept_answer(pending, answer)?;
+        let answer = peers[PEER].sdp_api().accept_offer(offer)?;
+        let peer_id = peers[PEER].direct_api().create_data_channel(channel);
+        peers[CLIENT].sdp_api().accept_answer(pending, answer)?;
         let mut pair = Self {
             peers,
             inbox: Default::default(),
             frame_pending: false,
             latest: None,
             video,
-            channels: [None, None],
+            channels: [client_id, peer_id],
             now,
             timestamp: 0,
         };
+        let mut ready = [false; 2];
         for _ in 0..500 {
-            if !pair.channels.contains(&None) {
-                return Ok(pair);
-            }
             let (i, event) = pair.next()?;
             if let Event::ChannelOpen(id, opened) = event {
-                ensure!(opened == label, "unexpected channel");
-                pair.channels[i] = Some(id);
+                ensure!(
+                    id == pair.channels[i] && opened.is_empty(),
+                    "unexpected channel"
+                );
+                ready[i] = true;
+                if ready[CLIENT] && ready[PEER] {
+                    return Ok(pair);
+                }
             }
         }
         bail!("channel setup timed out")
@@ -120,7 +124,7 @@ impl Pair {
             "channel capacity exceeded"
         );
         let mut ch = self.peers[from]
-            .channel(self.channels[from].context("no channel")?)
+            .channel(self.channels[from])
             .context("channel closed")?;
         ensure!(ch.write(false, data)?, "channel full");
         inbox.pending += 1;
@@ -156,7 +160,7 @@ impl Pair {
                 (side, Event::ChannelData(msg)) => {
                     let inbox = &mut self.inbox[side];
                     ensure!(
-                        Some(msg.id) == self.channels[side] && inbox.pending > 0,
+                        msg.id == self.channels[side] && inbox.pending > 0,
                         "unexpected channel data"
                     );
                     inbox.pending -= 1;
@@ -207,10 +211,13 @@ mod tests {
     use super::*;
     #[test]
     fn multiplex_and_disconnect() -> Result<()> {
-        let mut pair = Pair::negotiate(
-            RtcConfig::new().clear_codecs().enable_h264(true),
-            "test_channel",
-        )?;
+        let mut pair = Pair::new()?;
+        for (peer, id) in pair.peers.iter_mut().zip(pair.channels) {
+            let channel = peer.channel(id).context("missing negotiated channel")?;
+            let config = channel.config().context("missing channel configuration")?;
+            assert_eq!(config.negotiated, Some(0));
+            assert!(config.label.is_empty());
+        }
         for i in 1..=4 {
             pair.video(vec![0, 0, 0, 1, 0x65, i])?;
             pair.send(PEER, b"command")?;

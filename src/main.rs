@@ -1,3 +1,4 @@
+mod auth;
 mod capability;
 mod capture;
 mod codex;
@@ -22,7 +23,10 @@ use std::{
 
 const HELP: &str = "chutewire  ·  FrameTap, Codex and X11
 
-  connect                        Verify Codex sign-in and MCP discovery
+  auth login                     Sign in to ChatGPT Business for ChuteWire
+  auth status                    Verify the separate Business sign-in
+  auth logout                    Sign out of ChuteWire only
+  connect                        Verify Business sign-in and MCP discovery
   connect --demo                 Test a FrameTap snapshot through Codex on Xvfb
   connect --pick [--control]     Pick one window and open Codex
   connect --window ID [--control]  Open Codex with a specific window
@@ -108,6 +112,9 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["doctor"] => doctor(),
+        ["auth", "login"] => auth::login(),
+        ["auth", "status"] => codex::business_workspace().map(drop),
+        ["auth", "logout"] => auth::logout(),
         ["simulate", "--window", id] | ["simulate", "--window", id, "--control"] => {
             simulation::run(parse_id(id)?, args.len() == 4)
         }
@@ -118,18 +125,10 @@ fn main() -> Result<()> {
             mcp::serve(Some(parse_id(id)?), args.len() == 4)
         }
         ["connect", "--window", id] | ["connect", "--window", id, "--control"] => {
-            codex::interactive(parse_id(id)?, args.len() == 4)
+            codex::interactive(Some(parse_id(id)?), args.len() == 4)
         }
         ["connect", "--pick"] | ["connect", "--pick", "--control"] => {
-            eprintln!(
-                "Select one X11 window to share with Codex. Snapshots may be sent to your model provider."
-            );
-            let pick = Command::new("xdotool").arg("selectwindow").output()?;
-            ensure!(pick.status.success(), "selection cancelled");
-            codex::interactive(
-                parse_id(std::str::from_utf8(&pick.stdout)?.trim())?,
-                args.len() == 3,
-            )
+            codex::interactive(None, args.len() == 3)
         }
         ["demo"] | ["connect", "--demo"] => Err(Command::new("xvfb-run")
             .args(["-a", "-s", "-screen 0 640x480x24 -nolisten tcp"])

@@ -2,11 +2,21 @@
 
 ChuteWire launches the installed [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) with a temporary [stdio MCP server](https://learn.chatgpt.com/docs/extend/mcp?surface=cli). Tested on Linux X11 with Codex CLI 0.177.4 and FrameTap 0.2.0. Codex manages its own authentication.
 
+## Account isolation
+
+Run `chutewire auth login` once and select your Business workspace in the browser. Run `chutewire auth status` to check it or `chutewire auth logout` to sign out of that profile. A normal `codex` command keeps using its original account.
+
+ChuteWire gives its Codex child processes a separate [Codex home](https://learn.chatgpt.com/docs/config-file/config-advanced) at `~/.local/share/chutewire/codex` with mode 0700. Codex uses its [file credential store](https://learn.chatgpt.com/docs/auth). Treat this directory as private. The login persists across launches. Signing out leaves local settings and session files in place.
+
+Before opening a window, ChuteWire checks the plan and workspace ID with `account/read`. It rejects personal plans, API keys and missing workspace IDs. Interactive launches use `forced_chatgpt_workspace_id` for the verified workspace and run without a shared daemon. The check confirms a Business plan only. It cannot establish Premium seat assignment or Skydive access.
+
+Running `chutewire mcp` inside an existing Codex session leaves that session's billing account unchanged. To keep window work on Business, launch it with `chutewire connect --pick`. The local WebRTC simulation and the snapshot demo do not need either account.
+
 ## Choose the scope
 
 | Command | Behaviour |
 | --- | --- |
-| `chutewire connect` | Start the local [app server](https://learn.chatgpt.com/docs/app-server), report account type and check MCP discovery. |
+| `chutewire connect` | Start the local [app server](https://learn.chatgpt.com/docs/app-server), verify Business sign-in and check MCP discovery. |
 | `chutewire connect --demo` | Use an ephemeral Codex thread with a temporary Codex home. Verify two PNG images from a test window on Xvfb. No model turn is started. |
 | `chutewire connect --pick` | Select a window with the mouse and open Codex. ChuteWire offers snapshots on request. |
 | `chutewire connect --pick --control` | Also allow reviewed input. Requires Zenity, plus xdotool for keyboard events. |
@@ -61,7 +71,15 @@ Do not use a sensitive window. X11 clients on the same display can interfere wit
 
 ## Skydive readiness checklist
 
-**Evidence on 14 December 2026.** [OpenAI’s announcement](https://openai.com/index/meet-skydive/) describes the ChatGPT desktop app for macOS. We have no verified Linux session interface. Codex CLI 0.177.4 advertises `thread/realtime/start` but no Skydive request method. The local simulation verifies ChuteWire’s test peer only.
+**14 December 2026 · Live test blocked before capture.** [OpenAI’s setup guide](https://learn.chatgpt.com/docs/features/skydive) describes a gradual rollout in ChatGPT for macOS. We verified a Business Premium seat and found no Linux session interface to test. ChuteWire did not request a session grant or send any frames to Skydive.
+
+| Check | Result |
+| --- | --- |
+| Codex CLI 0.177.4 and 0.178.0-alpha.7 | Neither experimental app-server schema contained a Skydive entry. The stable CLI advertises `thread/realtime/start` for conversation. The [`realtime_frames_local` flag](https://github.com/openai/codex/blob/main/codex-rs/features/src/lib.rs) concerns local thread history. |
+| ChuteWire `fc01918` on Linux | All 18 tests passed with `cargo test --locked -- --include-ignored`. The local Xvfb simulation covered 11 scenarios, including approval, refusal, cancellation, stale input and peer loss. |
+| Video and snapshots | The local WebRTC demo verified a colour change across 12 decoded frames. The Codex MCP demo verified two 320 × 180 PNGs without a model turn. |
+
+Check the active plan in the intended client before starting a metered test. The browser and Codex CLI can use different workspaces. The schema check runs locally and cannot establish which features a workspace has received.
 
 Run `chutewire doctor` or `chutewire live` after a Codex upgrade. Both inspect request method names in the experimental app-server schema. A failed check means the schema could not be generated or understood. A candidate means a method name contains “skydive”, which still requires contract review. Neither command starts a session. The `live` command exits unsuccessfully in all three cases, including when no method is found.
 

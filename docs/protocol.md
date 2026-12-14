@@ -1,5 +1,7 @@
 # Local event format
 
+See the [Mac client inspection](skydive.md) for the signalling paths, native data channel configuration and differences from the local simulation.
+
 ChuteWire reads one JSON object per line. It writes a result object to stdout and a human-readable preview to stderr. The event names and command stages were informed by static inspection of the Skydive client shipped with ChatGPT for Mac 26.1212.21740. The JSON layouts, units, timing and result semantics here are experimental local conventions. Interoperability with OpenAI has not been tested.
 
 ## Replay
@@ -49,4 +51,4 @@ The [input fixture](../tests/fixtures/commands.jsonl) and [expected replies](../
 {"type":"computer.commands","updates":[{"command_id":1,"op":"cancelled"}]}
 ```
 
-The channel label, codecs, frame numbering, coordinate units, field names, command stages, timeouts and acknowledgements all need verification before use with a service. See the [readiness checklist](codex.md#skydive-readiness-checklist).
+The two local peers explicitly negotiate SCTP stream 0 with an empty channel label, matching the inspected Mac client. Live negotiation, codecs, frame numbering, coordinate units, field names, command stages, timeouts and acknowledgements still need verification. See the [readiness checklist](codex.md#skydive-readiness-checklist).

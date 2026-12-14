@@ -39,9 +39,11 @@ Local demo passed. No OpenAI session or model was used.
 
 ## Connect Codex
 
-With [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) installed, check the connection and verify two real screenshots on a private virtual display.
+With [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) installed, sign in once and choose your **Business workspace**. ChuteWire keeps this profile separate from standalone Codex. The snapshot demo also works without signing in.
 
 ```sh
+chutewire auth login
+chutewire auth status
 chutewire connect
 chutewire connect --demo
 ```
@@ -52,7 +54,7 @@ chutewire connect --demo
 chutewire connect --pick
 ```
 
-Try asking Codex *“Use ChuteWire’s snapshot tool. What is the selected window showing?”* ChuteWire adds an MCP server for this session only. Your global Codex settings stay unchanged.
+Try asking Codex *“Use ChuteWire’s snapshot tool. What is the selected window showing?”* ChuteWire adds an MCP server for this session only. Your global Codex settings stay unchanged. See [account isolation](docs/codex.md#account-isolation) for the difference between launching Codex here and attaching MCP to an existing session.
 
 For reviewed input, use `chutewire connect --pick --control`. Each action needs a fresh frame and your approval in a local Zenity dialog. Try this on a disposable application first. [Read about window scope and privacy](docs/codex.md).
 

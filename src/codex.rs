@@ -11,7 +11,7 @@ use std::{
 };
 
 /// Keep the MCP configuration in this child process. No changes to ~/.codex.
-fn command(window: Option<u32>, control: bool) -> Result<Command> {
+fn with_mcp(mut cmd: Command, window: Option<u32>, control: bool) -> Result<Command> {
     let path = env::current_exe()?;
     let executable = serde_json::to_string(path.to_str().context("non-UTF-8 executable path")?)?;
     let mut args = vec![String::from("mcp")];
@@ -25,17 +25,26 @@ fn command(window: Option<u32>, control: bool) -> Result<Command> {
     let settings = format!(
         r#"mcp_servers.chutewire={{command={executable},args={args},env_vars=["DISPLAY","XAUTHORITY","XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS"],enabled=true,tool_timeout_sec=60}}"#
     );
-    let mut cmd = Command::new("codex");
     cmd.arg("-c").arg(settings);
     Ok(cmd)
 }
 
-pub fn interactive(id: u32, control: bool) -> Result<()> {
-    let target = crate::desktop::WindowTarget::open(id)?.source()?;
+pub fn interactive(window: Option<u32>, control: bool) -> Result<()> {
+    let workspace = business_workspace()?;
     ensure!(
         std::io::IsTerminal::is_terminal(&std::io::stdin()),
         "interactive Codex requires a terminal"
     );
+    let id = match window {
+        Some(id) => id,
+        None => {
+            eprintln!("Select one X11 window to share with Codex in the Business workspace.");
+            let pick = Command::new("xdotool").arg("selectwindow").output()?;
+            ensure!(pick.status.success(), "selection cancelled");
+            crate::parse_id(std::str::from_utf8(&pick.stdout)?.trim())?
+        }
+    };
+    let target = crate::desktop::WindowTarget::open(id)?.source()?;
     eprintln!(
         "Codex · sharing window {id} ({} × {}). Requested snapshots can go to your model provider.",
         target.width, target.height
@@ -43,7 +52,10 @@ pub fn interactive(id: u32, control: bool) -> Result<()> {
     if control {
         eprintln!("Every input request requires a local approval dialog.");
     }
-    Err(command(Some(id), control)?
+    Err(with_mcp(crate::auth::command()?, Some(id), control)?
+        .current_dir(env::current_dir()?)
+        .arg("-c")
+        .arg(format!(r#"forced_chatgpt_workspace_id="{workspace}""#))
         .args(["--no-daemon", "--sandbox", "read-only"])
         .exec())
     .context("launch Codex CLI")
@@ -59,10 +71,15 @@ struct Client {
 impl Client {
     fn start(window: Option<u32>) -> Result<Self> {
         let home = window.map(|_| tempfile::tempdir()).transpose()?;
-        let mut cmd = command(window, false)?;
-        if let Some(home) = &home {
-            cmd.env("CODEX_HOME", home.path()).current_dir(home.path());
-        }
+        let cmd = match &home {
+            Some(home) => {
+                let mut cmd = crate::auth::isolated(home.path());
+                cmd.current_dir(home.path());
+                cmd
+            }
+            None => crate::auth::command()?,
+        };
+        let mut cmd = with_mcp(cmd, window, false)?;
         let mut child = cmd
             .args(["app-server", "--listen", "stdio://"])
             .stdin(Stdio::piped())
@@ -139,14 +156,51 @@ impl Drop for Client {
     }
 }
 
+fn verify_business(server: &mut Client) -> Result<String> {
+    let auth = server.call("account/read", json!({"refreshToken":false}))?;
+    let account = &auth["account"];
+    ensure!(
+        !account.is_null(),
+        "ChuteWire is signed out. Run chutewire auth login."
+    );
+    ensure!(
+        account["type"] == "chatgpt"
+            && matches!(
+                account["planType"].as_str(),
+                Some(
+                    "business"
+                        | "team"
+                        | "self_serve_business_prolite"
+                        | "self_serve_business_usage_based"
+                )
+            ),
+        "ChuteWire requires ChatGPT Business. Run chutewire auth logout, then chutewire auth login and choose Business."
+    );
+    let workspace = auth["workspaceRouting"]["chatgptAccountId"]
+        .as_str()
+        .context("Codex did not report a workspace ID. Cannot pin the session.")?;
+    ensure!(
+        workspace.len() == 36
+            && workspace.bytes().enumerate().all(|(i, c)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    c == b'-'
+                } else {
+                    c.is_ascii_hexdigit()
+                }
+            }),
+        "Invalid Codex workspace ID"
+    );
+    println!("ChuteWire · ChatGPT Business verified");
+    Ok(workspace.to_owned())
+}
+
+pub fn business_workspace() -> Result<String> {
+    verify_business(&mut Client::start(None)?)
+}
+
 pub fn check() -> Result<()> {
     let mut server = Client::start(None)?;
-    println!("Codex app-server · connected via stdio");
-    let auth = server.call("account/read", json!({"refreshToken":false}))?;
-    println!(
-        "Account · {}",
-        auth["account"]["type"].as_str().unwrap_or("not signed in")
-    );
+    verify_business(&mut server)?;
     let status = server.call(
         "mcpServerStatus/list",
         json!({"serverName":"chutewire","detail":"full"}),
