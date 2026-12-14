@@ -1,0 +1,22 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install X11 and video tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxext-dev ffmpeg xauth xvfb xdotool
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Replay and FrameTap video round trip
+        run: timeout 8m cargo test --locked -- --include-ignored

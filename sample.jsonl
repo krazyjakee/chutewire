@@ -1,0 +1,1 @@
+{"type":"computer.commands","updates":[{"op":"ready","command_id":1,"command":{"type":"move","x":160,"y":90}},{"op":"ready","command_id":2,"command":{"type":"click","button":"left"}}]}

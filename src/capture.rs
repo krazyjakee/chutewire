@@ -1,0 +1,138 @@
+use anyhow::{Context, Result, ensure};
+use std::{
+    io::Read,
+    os::fd::AsRawFd,
+    process::{Child, ChildStdin, Command, Stdio},
+    thread::{self, JoinHandle},
+};
+
+unsafe extern "C" {
+    fn stream_window(id: u32, width: u16, height: u16, fd: i32) -> i32;
+}
+
+pub struct Source {
+    pub id: u32,
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Source {
+    fn pump(self, pipe: ChildStdin) -> Result<()> {
+        // SAFETY: the descriptor stays open for this synchronous call. The
+        // native worker joins before returning and never closes the descriptor.
+        let status = unsafe { stream_window(self.id, self.width, self.height, pipe.as_raw_fd()) };
+        ensure!(status != 2, "FrameTap stopped receiving frames");
+        ensure!(
+            status == 0,
+            "capture stopped (window, encoder or output closed)"
+        );
+        Ok(())
+    }
+    fn encoder(&self, output: Stdio) -> Result<Child> {
+        Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-f",
+                "rawvideo",
+                "-pixel_format",
+                "rgba",
+                "-video_size",
+                &format!("{}x{}", self.width, self.height),
+                "-framerate",
+                "15",
+                "-probesize",
+                "32",
+                "-analyzeduration",
+                "1",
+                "-i",
+                "pipe:0",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-tune",
+                "zerolatency",
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                "30",
+                "-x264-params",
+                "aud=1:repeat-headers=1",
+                "-f",
+                "h264",
+                "pipe:1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(output)
+            .spawn()
+            .context("start FFmpeg")
+    }
+    pub fn stream(self) -> Result<()> {
+        let mut encoder = self.encoder(Stdio::inherit())?;
+        let result = self.pump(encoder.stdin.take().unwrap());
+        ensure!(encoder.wait()?.success(), "encoder exited");
+        result
+    }
+}
+
+// libx264 emits one access unit delimiter per frame with aud=1.
+pub struct Frames {
+    encoder: Child,
+    worker: Option<JoinHandle<Result<()>>>,
+    pending: Vec<u8>,
+}
+impl Frames {
+    pub fn start(source: Source) -> Result<Self> {
+        let mut encoder = source.encoder(Stdio::piped())?;
+        let pipe = encoder.stdin.take().unwrap();
+        let worker = Some(thread::spawn(move || source.pump(pipe)));
+        Ok(Self {
+            encoder,
+            worker,
+            pending: Vec::new(),
+        })
+    }
+    pub fn next(&mut self) -> Result<Vec<u8>> {
+        const AUD: &[u8] = &[0, 0, 0, 1, 9];
+        let mut buf = [0u8; 16384];
+        let mut offset = 1;
+        loop {
+            if let Some(i) = self
+                .pending
+                .get(offset..)
+                .and_then(|bytes| bytes.windows(AUD.len()).position(|w| w == AUD))
+            {
+                let rest = self.pending.split_off(offset + i);
+                return Ok(std::mem::replace(&mut self.pending, rest));
+            }
+            ensure!(
+                self.pending.len() < 16 * 1024 * 1024,
+                "no H.264 frame delimiter"
+            );
+            offset = self.pending.len().saturating_sub(AUD.len() - 1).max(1);
+            let n = self
+                .encoder
+                .stdout
+                .as_mut()
+                .context("encoder unavailable")?
+                .read(&mut buf)?;
+            ensure!(n > 0, "capture ended");
+            self.pending.extend_from_slice(&buf[..n]);
+        }
+    }
+}
+
+impl Drop for Frames {
+    fn drop(&mut self) {
+        let _ = self.encoder.kill();
+        let _ = self.encoder.wait();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
