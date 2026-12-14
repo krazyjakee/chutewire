@@ -128,3 +128,38 @@ fn frametap_webrtc_round_trip() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     assert!(String::from_utf8_lossy(&r.stdout).contains("12 decoded frames"));
 }
+
+#[test]
+fn local_wire_examples_preserve_ids_order_and_cancellation() {
+    let output = run(include_str!("fixtures/commands.jsonl"));
+    assert!(output.status.success());
+    let parse = |lines: &str| {
+        lines
+            .lines()
+            .map(|s| serde_json::from_str::<serde_json::Value>(s).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        parse(std::str::from_utf8(&output.stdout).unwrap()),
+        parse(include_str!("fixtures/results.jsonl"))
+    );
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(log.matches("Hello Linux").count(), 1);
+    assert!(!log.contains("cancelled text"));
+}
+
+#[test]
+fn invalid_wire_messages_never_dispatch() {
+    let ready = r#"{"op":"ready","id":1,"command":{"type":"inspect"}}"#;
+    for data in [
+        commands(&format!("{ready},{ready}")),
+        commands(&format!(r#"{ready},{{"op":"unknown","id":2}}"#)),
+        commands(&format!("{ready},")),
+        format!("{}{}", commands(ready), " ".repeat(65536)),
+    ] {
+        let result = run(&data);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&result.stderr).contains("Inspect"));
+    }
+}

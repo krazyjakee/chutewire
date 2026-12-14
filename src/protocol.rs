@@ -1,8 +1,7 @@
-// Inferred subset. The names come from the Mac client's type metadata.
-// Field types and event ordering are local assumptions until verified live.
+use crate::wire::{self, Event, Op};
 use anyhow::{Result, bail, ensure};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Deserialize)]
@@ -44,39 +43,6 @@ pub enum Button {
     Right,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "type")]
-enum Event {
-    #[serde(rename = "computer.commands")]
-    Commands { updates: Vec<Update> },
-    #[serde(rename = "computer.safety.started")]
-    Hold { check_id: String },
-    #[serde(rename = "computer.safety.finished")]
-    Decision { check_id: String, outcome: String },
-    #[serde(rename = "session.closed")]
-    Closed,
-}
-
-#[derive(Deserialize)]
-struct Update {
-    #[serde(alias = "id")]
-    command_id: Value,
-    op: Op,
-    command: Option<Value>,
-    append: Option<String>,
-    field: Option<String>,
-    command_type: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Op {
-    Begin,
-    Delta,
-    Ready,
-    Cancelled,
-}
-
 #[derive(Default)]
 pub struct Session {
     partial: HashMap<Value, String>,
@@ -92,11 +58,24 @@ impl Session {
         data: &[u8],
         mut execute: impl FnMut(&Action) -> Result<()>,
     ) -> Result<Value> {
+        let event = wire::decode(data).inspect_err(|_| self.stopped = true)?;
+        let batch = self.prepare(event)?;
+        let mut ids = Vec::new();
+        for (id, action) in batch {
+            if let Err(error) = execute(&action) {
+                self.stopped = true;
+                return Err(error);
+            }
+            ids.push(id);
+        }
+        Ok(wire::results(ids, "ok"))
+    }
+
+    // Validate the entire batch before exposing any action to a reviewer.
+    pub fn prepare(&mut self, event: Event) -> Result<Vec<(Value, Action)>> {
         ensure!(!self.stopped, "session stopped");
         self.stopped = true;
-        ensure!(data.len() <= 65536, "event exceeds 64 KiB");
-        let event = serde_json::from_slice(data)?;
-        let mut results = vec![];
+        let mut batch = Vec::new();
         let mut stop = false;
         match event {
             Event::Hold { check_id } => {
@@ -111,9 +90,8 @@ impl Session {
                 ensure!(outcome == "allowed", "review did not allow this action");
             }
             Event::Closed => stop = true,
-            Event::Commands { updates } => {
+            Event::Commands { updates, .. } => {
                 ensure!(updates.len() <= 64, "batch too large");
-                let mut batch = Vec::new();
                 for u in updates {
                     let id = u.command_id;
                     ensure!(
@@ -155,7 +133,7 @@ impl Session {
                             let partial = self.partial.remove(&id);
                             let action: Action =
                                 match (u.command, partial, u.command_type.as_deref()) {
-                                    (Some(cmd), _, _) => serde_json::from_value(cmd)?,
+                                    (Some(cmd), _, _) => cmd,
                                     (None, Some(text), Some("text")) => Action::Text { text },
                                     _ => bail!("missing final command"),
                                 };
@@ -165,18 +143,17 @@ impl Session {
                         }
                     }
                 }
-                for (id, action) in batch {
-                    execute(&action)?;
-                    results.push(json!({"command_id":id,"status":"ok"}));
-                    if matches!(action, Action::Stop | Action::Hangup) {
-                        stop = true;
-                        break;
-                    }
+                if let Some(index) = batch
+                    .iter()
+                    .position(|(_, a)| matches!(a, Action::Stop | Action::Hangup))
+                {
+                    batch.truncate(index + 1);
+                    stop = true;
                 }
             }
         }
         self.stopped = stop;
-        Ok(json!({"type":"computer.command.results","results":results}))
+        Ok(batch)
     }
     pub fn finish(&self) -> Result<()> {
         ensure!(

@@ -187,6 +187,7 @@ dependencies = [
  "base64",
  "cc",
  "png",
+ "rustix",
  "serde",
  "serde_json",
  "str0m",

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <poll.h>
 #include <unistd.h>
 
 extern "C" int stream_window(uint32_t id, uint16_t width, uint16_t height,
@@ -40,11 +41,21 @@ extern "C" int stream_window(uint32_t id, uint16_t width, uint16_t height,
       changed.notify_one();
     });
     std::unique_lock lock(mutex);
-    while (!done && changed.wait_until(lock, last + seconds(4)) !=
-                        std::cv_status::timeout) {}
+    // A destroyed target can stop callbacks altogether. Notice the encoder
+    // closing its pipe even then, without waiting for the frame watchdog.
+    while (!done && steady_clock::now() < last + seconds(4)) {
+      pollfd pipe{fd, 0, 0};
+      if (poll(&pipe, 1, 0) > 0 &&
+          (pipe.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        done = true;
+        break;
+      }
+      changed.wait_for(lock, milliseconds(40));
+    }
+    const bool stopped = done;
     lock.unlock();
     tap.stop();
-    return done ? 1 : 2;
+    return stopped ? 1 : 2;
   } catch (const std::exception &e) {
     std::fprintf(stderr, "FrameTap: %s\n", e.what());
     return 3;

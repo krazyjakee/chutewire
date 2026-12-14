@@ -15,7 +15,7 @@
 The goal is to let you open a terminal, name a window, and steer a desktop agent by voice or text while it works. You should be able to see what it sees, interrupt any action, and close the session with a keystroke.
 
 > [!IMPORTANT]
-> **Live Skydive access is still unavailable.** ChuteWire is an independent project inspired by [OpenAI Skydive](https://openai.com/index/meet-skydive/). Codex receives individual screenshots on request. The continuous WebRTC demo runs locally with scripted actions. Neither demo requires a model or API key.
+> **Live Skydive access is still unavailable.** ChuteWire is an independent project inspired by [OpenAI Skydive](https://openai.com/index/meet-skydive/). Codex receives individual screenshots on request. The continuous WebRTC demo runs locally with scripted actions. Neither demo requires a model or API key. See the [Skydive readiness checklist](docs/codex.md#skydive-readiness-checklist).
 
 ## Try it
 
@@ -56,12 +56,28 @@ Try asking Codex *“Use ChuteWire’s snapshot tool. What is the selected windo
 
 For reviewed input, use `chutewire connect --pick --control`. Each action needs a fresh frame and your approval in a local Zenity dialog. Try this on a disposable application first. [Read about window scope and privacy](docs/codex.md).
 
+## Simulate a session locally
+
+Run the automated test from the checkout with a virtual X11 display and a scripted peer. It checks video, reviewed input and shutdown without using your desktop or an OpenAI account.
+
+```sh
+cargo test --locked --bin chutewire simulated_session -- --ignored --nocapture
+```
+
+To try the sharing panel yourself, select a disposable X11 window. Keep the top left of your screen clear for the panel. The peer receives video in memory. Click **STOP** on the panel to end the session.
+
+```sh
+chutewire simulate --window "$(xdotool selectwindow)"
+```
+
+Add `--control` to let the test peer propose a single left click in the centre of the window. **Send once** sends real X11 input. **Decline** keeps the stream open without clicking. [Manual checks and limits](docs/codex.md#local-sharing-panel)
+
 ## Work locally
 
 | Command | What happens |
 | --- | --- |
 | `chutewire live` | Check the installed Codex protocol for Skydive support. Exits with an error while unavailable. |
-| `chutewire doctor` | Check the X11 connection and local tools. |
+| `chutewire doctor` | Check the Codex schema, X11 connection and local tools. |
 | `chutewire replay < sample.jsonl` | Inspect the actions and print JSON results. Works without a display. |
 | `chutewire capture WINDOW` | Write an H.264 stream to stdout at a target of 15 fps. |
 | `chutewire replay --apply WINDOW < sample.jsonl` | Review each action in your terminal before sending it. |
@@ -89,7 +105,7 @@ Use **Ctrl+C** to stop. Capture can include sensitive pixels. Only send the stre
 
 - **Lower latency.** Measure capture-to-decode latency and publish repeatable benchmarks for integrated GPUs and CPU-only laptops.
 - **Wayland.** Add portal-based window selection and PipeWire capture through FrameTap.
-- **Live steering.** Add push-to-talk, an immediate stop control, and a visible indicator for every active stream.
+- **Live steering.** Extend the simulation’s sharing panel and stop control to future live sessions and add push-to-talk.
 - **Skydive.** Connect the Linux adapter to an authorised service when an interoperable interface becomes available. Verify the event format against live sessions before claiming compatibility.
 
 [Protocol notes](docs/protocol.md) · [Contributing](CONTRIBUTING.md) · [MIT licence](LICENSE)

@@ -32,4 +32,21 @@ A dry-run result of `ok` means the command passed validation. Applied replay add
 
 The demo uses two local peers. It sends a scripted text request and an independently scripted reply. No speech processing, inference, remote signalling or authentication is implemented. The replay review events exercise local state transitions. They never replace the per-action confirmation for applied input.
 
-FrameTap’s X11 backend is pinned to [0.2.0 · 002254a](https://github.com/krazyjakee/frametap/tree/002254a722a6a9bb85a673baa0071094ddc16553). Only the capture sources and required headers are vendored. The target must be a visible, local X11 window with 32-bit pixel storage. Resize or close the window and you may need to restart capture. Window targeting does not isolate applications. Use Xvfb for untrusted workloads.
+FrameTap’s X11 backend is pinned to [0.2.0 · 4456826](https://github.com/krazyjakee/frametap/tree/4456826a4e5e948bd4c39999d48f98ddd212d101). Only the capture sources and required headers are vendored. The target must be a visible, local X11 window with 32-bit pixel storage. Resize or close the window and you may need to restart capture. Window targeting does not isolate applications. Use Xvfb for untrusted workloads.
+
+## Simulation contract
+
+`simulate` uses a synthetic grant valid for setup only. The local provider has eight seconds to complete negotiation. Its two WebRTC peers exchange an offer and answer in memory. Cancellation, denial, grant expiry and setup failure release the provider before capture starts. While connected, the selected window is the only video source. Local approval is required for each requested gesture. Stopping discards outstanding input, closes both peers and reaps the encoder.
+
+The simulation encodes independent H.264 frames at a target of 15 fps. A nonblocking reader drains up to four complete frames per tick and sends the freshest of them. At most one frame is in flight and the receiver keeps only the latest frame. This drop policy depends on independent frames. The ordinary capture and demo paths retain their predictive frames. The data channel keeps up to 64 messages per recipient, including in-flight messages, and fails on overflow. Each message is limited to 64 KiB.
+
+The scripted peer sends a `computer.commands` event with a top-level `frame` number identifying the last received frame, starting at one. A move and left click are reviewed together as a single gesture. The client rejects missing, stale and reused frame numbers. Video continues during review. The proposal expires 40 seconds after receipt of the referenced frame. A single cancellation for either command during review withdraws the entire gesture. Results use the original command IDs and the local status `ok`, `declined` or `cancelled`. These restrictions are specific to the simulation. JSONL replay continues to accept events without a frame number.
+
+The [input fixture](../tests/fixtures/commands.jsonl) and [expected replies](../tests/fixtures/results.jsonl) show text fragments, cancellation and batching. For example, neither line below dispatches an action.
+
+```jsonl
+{"type":"computer.commands","updates":[{"command_id":1,"op":"begin"}]}
+{"type":"computer.commands","updates":[{"command_id":1,"op":"cancelled"}]}
+```
+
+The channel label, codecs, frame numbering, coordinate units, field names, command stages, timeouts and acknowledgements all need verification before use with a service. See the [readiness checklist](codex.md#skydive-readiness-checklist).

@@ -165,33 +165,6 @@ pub fn check() -> Result<()> {
     Ok(())
 }
 
-// Detect candidates by method name. Do not interpret generic realtime voice
-// or SDP support as a Skydive session or attempt to negotiate a private API.
-pub fn live() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let status = Command::new("codex")
-        .args([
-            "app-server",
-            "generate-json-schema",
-            "--experimental",
-            "--out",
-        ])
-        .arg(dir.path())
-        .status()
-        .context("generate Codex protocol schema")?;
-    ensure!(status.success(), "Codex schema generation failed");
-    let schema = std::fs::read_to_string(dir.path().join("ClientRequest.json"))?;
-    if schema.to_ascii_lowercase().contains("skydive") {
-        bail!("Skydive appears in this Codex schema. A verified session adapter is still needed.");
-    }
-    if schema.contains("thread/realtime/start") {
-        eprintln!("Codex exposes realtime conversations.");
-    }
-    bail!(
-        "No Skydive session method in the installed Codex schema. No capture or fallback started."
-    )
-}
-
 /// Test the actual Codex tool path with an ephemeral thread. Never start a model turn.
 pub fn demo(id: u32, repaint: impl FnOnce() -> Result<()>) -> Result<()> {
     use base64::{Engine, engine::general_purpose::STANDARD};

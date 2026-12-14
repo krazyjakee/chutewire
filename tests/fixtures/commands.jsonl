@@ -1,0 +1,5 @@
+{"type":"computer.commands","updates":[{"op":"begin","command_id":7},{"op":"delta","command_id":7,"field":"text","append":"Hello "}]}
+{"type":"computer.commands","updates":[{"op":"begin","command_id":"discard"},{"op":"delta","command_id":"discard","field":"text","append":"cancelled text"}]}
+{"type":"computer.commands","updates":[{"op":"cancelled","command_id":"discard"},{"op":"delta","command_id":7,"field":"text","append":"Linux"}]}
+{"type":"computer.commands","updates":[{"op":"ready","command_id":7,"command_type":"text"},{"op":"ready","command_id":"next","command":{"type":"inspect"}}]}
+{"type":"session.closed"}

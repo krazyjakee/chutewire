@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn stream_window(id: u32, width: u16, height: u16, fd: i32) -> i32;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Source {
     pub id: u32,
     pub width: u16,
@@ -28,7 +29,7 @@ impl Source {
         );
         Ok(())
     }
-    fn encoder(&self, output: Stdio) -> Result<Child> {
+    fn encoder(&self, output: Stdio, independent: bool) -> Result<Child> {
         Command::new("ffmpeg")
             .args([
                 "-nostdin",
@@ -60,7 +61,7 @@ impl Source {
                 "-pix_fmt",
                 "yuv420p",
                 "-g",
-                "30",
+                if independent { "1" } else { "30" },
                 "-x264-params",
                 "aud=1:repeat-headers=1",
                 "-f",
@@ -73,7 +74,7 @@ impl Source {
             .context("start FFmpeg")
     }
     pub fn stream(self) -> Result<()> {
-        let mut encoder = self.encoder(Stdio::inherit())?;
+        let mut encoder = self.encoder(Stdio::inherit(), false)?;
         let result = self.pump(encoder.stdin.take().unwrap());
         ensure!(encoder.wait()?.success(), "encoder exited");
         result
@@ -88,7 +89,21 @@ pub struct Frames {
 }
 impl Frames {
     pub fn start(source: Source) -> Result<Self> {
-        let mut encoder = source.encoder(Stdio::piped())?;
+        Self::open(source, false)
+    }
+    pub fn interactive(source: Source) -> Result<Self> {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        let frames = Self::open(source, true)?;
+        let pipe = frames
+            .encoder
+            .stdout
+            .as_ref()
+            .context("encoder unavailable")?;
+        fcntl_setfl(pipe, fcntl_getfl(pipe)? | OFlags::NONBLOCK)?;
+        Ok(frames)
+    }
+    fn open(source: Source, independent: bool) -> Result<Self> {
+        let mut encoder = source.encoder(Stdio::piped(), independent)?;
         let pipe = encoder.stdin.take().unwrap();
         let worker = Some(thread::spawn(move || source.pump(pipe)));
         Ok(Self {
@@ -98,6 +113,25 @@ impl Frames {
         })
     }
     pub fn next(&mut self) -> Result<Vec<u8>> {
+        self.read_frame()?.context("expected a blocking frame")
+    }
+    // Drain a bounded number of independent frames per UI tick. Never
+    // discard predictive frames from the normal capture or demo paths.
+    pub fn latest(&mut self) -> Result<Option<Vec<u8>>> {
+        let mut latest = None;
+        for _ in 0..4 {
+            let Some(frame) = self.read_frame()? else {
+                break;
+            };
+            latest = Some(frame);
+        }
+        Ok(latest)
+    }
+    #[cfg(test)]
+    pub fn pid(&self) -> u32 {
+        self.encoder.id()
+    }
+    fn read_frame(&mut self) -> Result<Option<Vec<u8>>> {
         const AUD: &[u8] = &[0, 0, 0, 1, 9];
         let mut buf = [0u8; 16384];
         let mut offset = 1;
@@ -108,19 +142,23 @@ impl Frames {
                 .and_then(|bytes| bytes.windows(AUD.len()).position(|w| w == AUD))
             {
                 let rest = self.pending.split_off(offset + i);
-                return Ok(std::mem::replace(&mut self.pending, rest));
+                return Ok(Some(std::mem::replace(&mut self.pending, rest)));
             }
             ensure!(
                 self.pending.len() < 16 * 1024 * 1024,
                 "no H.264 frame delimiter"
             );
             offset = self.pending.len().saturating_sub(AUD.len() - 1).max(1);
-            let n = self
+            let n = match self
                 .encoder
                 .stdout
                 .as_mut()
                 .context("encoder unavailable")?
-                .read(&mut buf)?;
+                .read(&mut buf)
+            {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+                result => result?,
+            };
             ensure!(n > 0, "capture ended");
             self.pending.extend_from_slice(&buf[..n]);
         }

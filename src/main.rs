@@ -1,10 +1,15 @@
+mod capability;
 mod capture;
 mod codex;
 mod demo;
 mod desktop;
+mod link;
 mod mcp;
+mod panel;
 mod protocol;
 mod rtc;
+mod simulation;
+mod wire;
 use anyhow::{Result, bail, ensure};
 use desktop::WindowTarget;
 use protocol::Session;
@@ -25,6 +30,7 @@ const HELP: &str = "chutewire  ·  FrameTap, Codex and X11
   live                           Check Codex for Skydive session support
   doctor                         Check desktop and transport prerequisites
   demo                           Run the scripted WebRTC round trip on Xvfb
+  simulate --window ID [--control]  Share with a local test peer until STOP
   replay                         Validate JSONL on stdin and print actions
   replay --apply WINDOW          Review then send actions to one X11 window
   capture WINDOW                 Stream H.264 to stdout until interrupted
@@ -40,6 +46,7 @@ fn parse_id(s: &str) -> Result<u32> {
 }
 
 fn doctor() -> Result<()> {
+    println!("{}", capability::report());
     let (conn, screen) = x11rb::connect(None)?;
     use x11rb::connection::Connection;
     let info = &conn.setup().roots[screen];
@@ -54,7 +61,6 @@ fn doctor() -> Result<()> {
         let found = env::split_paths(&path).any(|p| p.join(name).is_file());
         println!("{name}   {}", if found { "found" } else { "missing" });
     }
-    println!("Skydive service · unavailable (no public Linux session interface)");
     Ok(())
 }
 
@@ -102,8 +108,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["doctor"] => doctor(),
+        ["simulate", "--window", id] | ["simulate", "--window", id, "--control"] => {
+            simulation::run(parse_id(id)?, args.len() == 4)
+        }
         ["connect"] => codex::check(),
-        ["live"] => codex::live(),
+        ["live"] => bail!("{}", capability::report()),
         ["mcp"] => mcp::serve(None, false),
         ["mcp", "--window", id] | ["mcp", "--window", id, "--control"] => {
             mcp::serve(Some(parse_id(id)?), args.len() == 4)

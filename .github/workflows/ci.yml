@@ -18,7 +18,7 @@ jobs:
         run: cargo fmt --check
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Replay and FrameTap video round trip
+      - name: Replay, FrameTap video and local Skydive simulation on Xvfb
         run: timeout 8m cargo test --locked -- --include-ignored
       - name: Check snapshots through the Codex app server
         run: |

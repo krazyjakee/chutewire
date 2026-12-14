@@ -11,6 +11,7 @@ ChuteWire launches the installed [Codex CLI](https://learn.chatgpt.com/docs/code
 | `chutewire connect --pick` | Select a window with the mouse and open Codex. ChuteWire offers snapshots on request. |
 | `chutewire connect --pick --control` | Also allow reviewed input. Requires Zenity, plus xdotool for keyboard events. |
 | `chutewire connect --window 0x4600007` | Supply a known X11 ID instead of picking. Replace the example ID with yours. |
+| `chutewire simulate --window ID [--control]` | Start a local WebRTC simulation with an X11 sharing panel. |
 | `chutewire live` | Inspect the installed experimental Codex schema. No screen capture or model fallback occurs. |
 
 The interactive command opens a fresh Codex process with a read-only filesystem sandbox. Existing Codex instructions, other tools and model settings still apply. Restricting ChuteWire to a window does not restrict other Codex tools. Close the Codex session to end the connection. If you minimise or close the selected window, start a new session to select it again.
@@ -40,6 +41,40 @@ Example arguments for a click on preview pixel (120, 80) after receiving frame 3
 
 Coordinates are converted to window pixels. The most recent frame is usable once for up to 60 seconds, including review time. A resize invalidates the action. After dispatch, request another snapshot to verify what happened. An acknowledgement confirms delivery was attempted. It cannot guarantee an application accepted the input.
 
-## Skydive boundary
+## Local sharing panel
 
-Codex exposes a realtime conversation interface. ChuteWire has no verified interface to launch a Skydive session through it. The `live` command reports whether the word Skydive appears in the generated client request schema. A future match will still require an actual adapter and compatibility testing.
+Use a visible disposable X11 window, ideally below the top 76 pixels of the display. From a source checkout, run
+
+```sh
+cargo run --locked -- simulate --window "$(xdotool selectwindow)"
+```
+
+The panel appears at the top left before capture begins. Check that it shows the target's X11 ID and **view only**. The scripted receiver holds one encoded frame in memory. It cannot send input in this mode. Click **STOP** and check that the panel disappears and the terminal prints the frame count.
+
+Repeat with `--control` at the end of the command. The peer requests a single move and left click at the centre of the selected window. Check the coordinates. The following checks each use a fresh run.
+
+- Click **Decline** or wait 40 seconds. The terminal should report a declined result and the target should receive no click.
+- Click **STOP** during the review. The session should end without sending the input. Hiding the panel, closing the target or changing its size also ends sharing.
+- In a disposable application only, click **Send once**. Verify the effect in the target. The session continues streaming until stopped. Some applications ignore X11 synthetic events.
+
+Do not use a sensitive window. X11 clients on the same display can interfere with each other. The panel applies to `simulate` only. Interactive Codex still uses the snapshot and Zenity review flow above.
+
+## Skydive readiness checklist
+
+**Evidence on 14 December 2026.** [OpenAI’s announcement](https://openai.com/index/meet-skydive/) describes the ChatGPT desktop app for macOS. We have no verified Linux session interface. Codex CLI 0.177.4 advertises `thread/realtime/start` but no Skydive request method. The local simulation verifies ChuteWire’s test peer only.
+
+Run `chutewire doctor` or `chutewire live` after a Codex upgrade. Both inspect request method names in the experimental app-server schema. A failed check means the schema could not be generated or understood. A candidate means a method name contains “skydive”, which still requires contract review. Neither command starts a session. The `live` command exits unsuccessfully in all three cases, including when no method is found.
+
+### Before adding a service adapter
+
+- [ ] Identify an authorised Linux client interface and record its version, supported plans, regions and account permissions.
+- [ ] Verify how to obtain, refresh, revoke and close a session grant without logging credentials. Check refusal, timeout and cancellation behaviour.
+- [ ] Confirm the signalling exchange, connection establishment, supported codecs, video dimensions, timing and data channel negotiation. Confirm that a single-window grant can be honoured.
+- [ ] Verify [event assumptions](protocol.md#simulation-contract) using synthetic examples. Check frame identity, coordinates, cancellation, result ordering and how the service handles declined input.
+- [ ] Verify the local stop control remains usable during setup, review and network loss. Check that disconnect closes the remote session and releases local resources.
+
+### First authorised smoke test
+
+Keep the service disabled by default while testing. With explicit user consent, share a synthetic window on a disposable display. Confirm the first frame arrives. Decline one request, cancel a second, then approve one centre click from a fresh frame. Verify the visible change in a subsequent frame. Stop during a pending review, check for late input and confirm capture, signalling and session teardown. Repeat with a forced disconnect.
+
+Record only client and interface versions, test dimensions, timings, pass/fail results and sanitised error categories. Keep grants, raw signalling, private logs and recordings out of CI and issues. Enable `live` and describe the tested compatibility only after the contract checks, opt-in smoke test and teardown checks pass on a supported configuration.

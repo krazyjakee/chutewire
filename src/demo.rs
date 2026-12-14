@@ -68,6 +68,24 @@ pub fn run(codex: bool) -> Result<()> {
     }
     drop(frames);
     // Decode only what reached the far end of WebRTC and check the colour change.
+    let colors = decode(&received)?;
+    ensure!(
+        colors.len() == 36,
+        "expected 12 decoded frames, got {}",
+        colors.len() / 3
+    );
+    ensure!(
+        colors[2] > colors[1] && colors[34] > colors[35],
+        "expected blue before click and green afterwards: {colors:?}"
+    );
+    println!(
+        "Text → scripted move and click → X11 event → results → 12 decoded frames with verified colour change"
+    );
+    println!("Local demo passed. No OpenAI session or model was used.");
+    Ok(())
+}
+
+pub fn decode(received: &[u8]) -> Result<Vec<u8>> {
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -91,21 +109,9 @@ pub fn run(codex: bool) -> Result<()> {
         .stdout(Stdio::piped())
         .stdin(Stdio::piped())
         .spawn()?;
-    child.stdin.take().unwrap().write_all(&received)?;
+    let write = child.stdin.take().unwrap().write_all(received);
     let decoded = child.wait_with_output()?;
-    let colors = decoded.stdout;
-    ensure!(
-        decoded.status.success() && colors.len() == 36,
-        "expected 12 decoded frames, got {}",
-        colors.len() / 3
-    );
-    ensure!(
-        colors[2] > colors[1] && colors[34] > colors[35],
-        "expected blue before click and green afterwards: {colors:?}"
-    );
-    println!(
-        "Text → scripted move and click → X11 event → results → 12 decoded frames with verified colour change"
-    );
-    println!("Local demo passed. No OpenAI session or model was used.");
-    Ok(())
+    write?;
+    ensure!(decoded.status.success(), "decode failed");
+    Ok(decoded.stdout)
 }
